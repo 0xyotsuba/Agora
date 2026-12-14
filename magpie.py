@@ -3,6 +3,9 @@
 import json
 from urllib.request import Request, urlopen
 
+from board import decode_reply
+from compute import COMPUTE_SECONDS, MAX_RESULT_CHARS
+
 DEFAULT_TIMEOUT = 600
 MODEL = "lilac/deepseek-v4.1-flash"
 URL = "http://127.0.0.1:3425/v1/chat/completions"
@@ -19,11 +22,16 @@ sources 是已读材料。需要额外材料时单独返回 read 数组，填写
 COMPUTE = """
 可直接计算！返回 {"compute":"JavaScript 函数体，显式 return 结果"} 替代 text。运行结果会自动发布。
 如计算可得最终答案，直接返回 {"compute":"完整的求解代码，return 答案对象","submit":true}，机器运行后直接送验。
-可直接用 goal 原题字符串和 field[编号] 中的完整试算值。无 require、fs 或其他宿主 API。计算限时 8 秒，内存 256 MiB。"""
+可直接用 goal 原题字符串和 field[编号] 中的完整试算值。无 require、fs 或其他宿主 API。"""
 
 
 def ask(context, *, timeout=DEFAULT_TIMEOUT):
-    instructions = COMMON + (COMPUTE if context.get("compute") else "")
+    instructions = COMMON
+    if context.get("compute"):
+        limits = context.get("compute_limits", {})
+        seconds = limits.get("timeout", COMPUTE_SECONDS)
+        chars = limits.get("max_chars", MAX_RESULT_CHARS)
+        instructions += COMPUTE + f"计算限时 {seconds} 秒，内存 256 MiB，结果最多 {chars} 字符。"
     if context.get("compute") and context["available"]:
         name = json.dumps(next(iter(context["available"])), ensure_ascii=False)
         instructions += f'\n计算器内 sources 已含全部导入文件，如 sources[{name}] 就是完整字符串，无需先 read。'
@@ -49,10 +57,9 @@ def ask(context, *, timeout=DEFAULT_TIMEOUT):
     with urlopen(req, timeout=timeout) as response:
         reply = json.load(response)
     usage = reply.get("usage") or {}
-    tokens = {"input_tokens": usage.get("prompt_tokens", 0),
-              "output_tokens": usage.get("completion_tokens", 0)}
+    tokens = {key: usage[source] for key, source in (
+        ("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")) if source in usage}
     content = reply["choices"][0]["message"]["content"]
-    try:
-        return json.loads(content), tokens
-    except (ValueError, TypeError):
-        return None, tokens  # Invalid actions go through the same budgeted correction loop.
+    action = (decode_reply(content, checked=context.get("checked", False), diagnostics=tokens)
+              if isinstance(content, str) else None)
+    return action, tokens
