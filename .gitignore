@@ -1,0 +1,13 @@
+__pycache__/
+/*.json
+/*.json.lock
+/result/
+.venv/
+/trials/
+
+.local-harness/
+
+.env
+.env.*
+*.pem
+*.key
